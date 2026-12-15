@@ -1,11 +1,13 @@
 import csv
 import json
 import time
+import os
 from decimal import Decimal, InvalidOperation
 from kafka import KafkaProducer
 
 
 CSV_FILE = "credit_card_transaction.csv"
+OFFSET_FILE = "producer_offset.txt"
 # Настройки Kafka
 BOOTSTRAP_SERVERS = "localhost:9094"
 TOPIC = "credit_card_transaction_stream"
@@ -80,6 +82,20 @@ def inject_business_error(message):
 
     return message
 
+def get_saved_offset():
+    """Читает сохраненный оффсет (номер последней отправленной строки)."""
+    if os.path.exists(OFFSET_FILE):
+        try:
+            with open(OFFSET_FILE, "r") as f:
+                return int(f.read().strip())
+        except (ValueError, IOError):
+            return 0
+    return 0
+
+def save_offset(offset):
+    """Сохраняет текущий оффсет в файл."""
+    with open(OFFSET_FILE, "w") as f:
+        f.write(str(offset))
 
 def main():
     csv_path = CSV_FILE
@@ -90,6 +106,9 @@ def main():
     business_errors = 0
     broken_json_count = 0
     partition_counts = {}
+
+    # Читаем сохраненный оффсет
+    start_row = get_saved_offset()
 
     try:
         with open(csv_path, "r", encoding="utf-8-sig", newline="") as file:
@@ -108,11 +127,14 @@ def main():
 
             print("Начинаем отправку сообщений в Kafka...")
 
-            for row_number, row in enumerate(reader, start=1):
+            current_row = start_row
+            for row in reader:
                 if CNT_MESSAGES is not None and sent_count >= CNT_MESSAGES:
                     break
                 message = prepare_message(row)
-
+                current_row += 1
+                row_number = current_row  # Для логики инжекта ошибок используем абсолютный номер строки
+                
                 # Каждое 25-е сообщение — битый JSON
                 if row_number % 25 == 0:
                     payload = b'{"broken_json_payload": 12345'
@@ -148,6 +170,9 @@ def main():
                 partition_counts[partition] = (
                     partition_counts.get(partition, 0) + 1
                 )
+
+                # Сохраняем оффсет после успешной отправки
+                save_offset(current_row)
 
                 if row_number % LOG_INTERVAL == 0:
                     print(
