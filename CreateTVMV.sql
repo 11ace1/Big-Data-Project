@@ -202,7 +202,7 @@ PARTITION BY toYYYYMM(record_inserted_at)
 ORDER BY (record_inserted_at, _partition, _offset);
 
 -- Параметризованное VIEW: возвращает только валидные строки
-DROP VIEW IF EXISTS staging.credit_card_transaction_valid_view
+DROP VIEW IF EXISTS staging.credit_card_transaction_valid_view;
 
 CREATE VIEW staging.credit_card_transaction_valid_view
 (
@@ -466,7 +466,7 @@ WHERE
     OR trimBoth(ifNull(category, '')) = '';
 
 -- Основной слой очищенных и типизированных данных
-DROP TABLE IF EXISTS storage.credit_card_transaction_clean
+DROP TABLE IF EXISTS storage.credit_card_transaction_clean;
 
 CREATE TABLE storage.credit_card_transaction_clean
 (
@@ -541,7 +541,7 @@ PARTITION BY toYYYYMM(transaction_date)
 ORDER BY( transaction_date, state, category);
 
 -- Реактивное представление (MV), автоматически обновляющее витрину
-DROP VIEW IF EXISTS data_marts.mv_credit_card_transaction_mart
+DROP VIEW IF EXISTS data_marts.mv_credit_card_transaction_mart;
 
 CREATE MATERIALIZED VIEW data_marts.mv_credit_card_transaction_mart
 TO data_marts.credit_card_transaction_mart
@@ -561,7 +561,7 @@ FROM storage.credit_card_transaction_clean
 GROUP by transaction_date, state, category;
 
 -- Пользовательское представление раскрывает бинарные состояния агрегатов в читаемые числа через *Merge-функции
-DROP VIEW IF EXISTS data_marts.credit_card_transaction_mart_view
+DROP VIEW IF EXISTS data_marts.credit_card_transaction_mart_view;
 
 CREATE VIEW data_marts.credit_card_transaction_mart_view
 AS
@@ -580,7 +580,7 @@ FROM data_marts.credit_card_transaction_mart
 GROUP by transaction_date, state, category;
 
 --Аналитическая витрина мошеннических операций (fraud-аналитика)
-DROP TABLE IF EXISTS data_marts.credit_card_fraud_mart
+DROP TABLE IF EXISTS data_marts.credit_card_fraud_mart;
 
 CREATE TABLE data_marts.credit_card_fraud_mart
 (
@@ -598,7 +598,7 @@ PARTITION BY toYYYYMM(transaction_date)
 ORDER BY (transaction_date, state, category);
 
 -- Реактивное представление, автоматически наполняющее fraud-витрину
-DROP VIEW IF EXISTS data_marts.mv_credit_card_fraud_mart
+DROP VIEW IF EXISTS data_marts.mv_credit_card_fraud_mart;
 
 CREATE MATERIALIZED VIEW data_marts.mv_credit_card_fraud_mart
 TO data_marts.credit_card_fraud_mart
@@ -616,7 +616,7 @@ FROM storage.credit_card_transaction_clean
 GROUP BY transaction_date, state, category;
 
 -- Пользовательское VIEW раскрывает состояния через *Merge-функции
-DROP VIEW IF EXISTS data_marts.credit_card_fraud_mart_view
+DROP VIEW IF EXISTS data_marts.credit_card_fraud_mart_view;
 
 CREATE VIEW data_marts.credit_card_fraud_mart_view
 AS
