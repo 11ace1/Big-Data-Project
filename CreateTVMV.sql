@@ -206,10 +206,10 @@ DROP VIEW IF EXISTS staging.credit_card_transaction_valid_view;
 
 CREATE VIEW staging.credit_card_transaction_valid_view
 (
-    trans_date_trans_time DateTime('Europe/Moscow'),
-    cc_num Int64,
+    trans_date_trans_time DateTime64(3, 'Europe/Moscow'),
+    cc_num String,
     merchant Nullable(String),
-    category Nullable(String),
+    category LowCardinality(String),
     amt Decimal(18, 2),
     first Nullable(String),
     last Nullable(String),
@@ -217,7 +217,7 @@ CREATE VIEW staging.credit_card_transaction_valid_view
     street Nullable(String),
     city Nullable(String),
     state Nullable(String),
-    zip Nullable(Int64),
+    zip Nullable(String),
     lat Float64,
     `long` Float64,
     city_pop Int32,
@@ -228,7 +228,7 @@ CREATE VIEW staging.credit_card_transaction_valid_view
     merch_lat Float64,
     merch_long Float64,
     is_fraud UInt8,
-    merch_zipcode Nullable(Float64),
+    merch_zipcode Nullable(String),
     raw_record_inserted_at DateTime64(3, 'Europe/Moscow')
 )
 AS
@@ -241,15 +241,13 @@ WITH
         FROM staging.credit_card_transaction_raw
         WHERE record_inserted_at > inserted_start
           AND record_inserted_at <= inserted_end
-          AND _error = ''
+          AND (_error IS NULL OR _error = '')
     ),
     q1 AS
     (
         SELECT *,
             parseDateTimeBestEffortOrNull(toString(trans_date_trans_time)) AS parsed_datetime,
-            toInt64OrNull(toString(cc_num)) AS parsed_cc_num,
             toDecimal64OrNull(toString(amt), 2) AS parsed_amt,
-            toInt64OrNull(toString(zip)) AS parsed_zip,
             toFloat64OrNull(toString(lat)) AS parsed_lat,
             toFloat64OrNull(toString(`long`)) AS parsed_long,
             toInt32OrNull(toString(city_pop)) AS parsed_city_pop,
@@ -257,13 +255,12 @@ WITH
             toInt64OrNull(toString(unix_time)) AS parsed_unix_time,
             toFloat64OrNull(toString(merch_lat)) AS parsed_merch_lat,
             toFloat64OrNull(toString(merch_long)) AS parsed_merch_long,
-            toUInt8OrNull(toString(is_fraud)) AS parsed_is_fraud,
-            toFloat64OrNull(toString(merch_zipcode)) AS parsed_merch_zipcode
+            toUInt8OrNull(toString(is_fraud)) AS parsed_is_fraud
         FROM q0
     )
 SELECT
-    toDateTime(assumeNotNull(parsed_datetime), 'Europe/Moscow') AS trans_date_trans_time,
-    assumeNotNull(parsed_cc_num) AS cc_num,
+    toDateTime64(assumeNotNull(parsed_datetime), 3, 'Europe/Moscow') AS trans_date_trans_time,
+    assumeNotNull(cc_num) AS cc_num,
     merchant,
     category,
     assumeNotNull(parsed_amt) AS amt,
@@ -273,7 +270,7 @@ SELECT
     street,
     city,
     state,
-    parsed_zip AS zip,
+    zip,
     assumeNotNull(parsed_lat) AS lat,
     assumeNotNull(parsed_long) AS `long`,
     assumeNotNull(parsed_city_pop) AS city_pop,
@@ -284,14 +281,13 @@ SELECT
     assumeNotNull(parsed_merch_lat) AS merch_lat,
     assumeNotNull(parsed_merch_long) AS merch_long,
     assumeNotNull(parsed_is_fraud) AS is_fraud,
-    parsed_merch_zipcode AS merch_zipcode,
+    merch_zipcode,
     record_inserted_at AS raw_record_inserted_at
 FROM q1
 where
 	(_error IS NULL OR _error = '')
     AND isNotNull(parsed_datetime)
-    AND isNotNull(parsed_cc_num) 
-    AND trimBoth(toString(cc_num)) != ''
+    AND match(ifNull(cc_num, ''), '^[0-9]{1,19}$')
     AND isNotNull(parsed_amt)
     AND parsed_amt > 0
     AND isNotNull(parsed_unix_time)
@@ -317,6 +313,8 @@ where
     AND trimBoth(category) != ''
     AND trans_num IS NOT NULL
     AND trimBoth(trans_num) != ''
+    AND state IS NOT NULL
+	AND trimBoth(state) != ''
     ;
 
 DROP VIEW IF EXISTS staging.credit_card_transaction_errors_view;
@@ -372,14 +370,13 @@ WITH
         SELECT *,
             parseDateTimeBestEffortOrNull(ifNull(trans_date_trans_time, '')) AS parsed_datetime,
             toDecimal64OrNull(amt, 2) AS parsed_amt,
-            parseDateTimeBestEffortOrNull(ifNull(dob, '')) AS parsed_dob,
+            toDateOrNull(ifNull(dob, '')) AS parsed_dob,
             toFloat64OrNull(lat) AS parsed_lat,
             toFloat64OrNull(`long`) AS parsed_long,
             toFloat64OrNull(merch_lat) AS parsed_merch_lat,
             toFloat64OrNull(merch_long) AS parsed_merch_long,
-            toInt64OrNull(city_pop) AS parsed_city_pop,
-            toInt64OrNull(unix_time) AS parsed_unix_time,
-            toInt64OrNull(cc_num) AS parsed_cc_num
+            toInt32OrNull(city_pop) AS parsed_city_pop,
+            toInt64OrNull(unix_time) AS parsed_unix_time
         FROM q0
     )
 SELECT
@@ -418,18 +415,19 @@ SELECT
         notEmpty(ifNull(_error, '')), 'kafka_json_parse_error',
         isNull(parsed_datetime), 'invalid_transaction_datetime',
         isNull(parsed_amt) OR parsed_amt <= 0, 'invalid_amount',
-        trimBoth(ifNull(cc_num, '')) = '', 'missing_cc_num',
+        match(ifNull(cc_num, ''), '^[0-9]{1,19}$') = 0, 'invalid_cc_num',
         trimBoth(ifNull(trans_num, '')) = '', 'missing_trans_num',
         upper(ifNull(gender, '')) NOT IN ('M', 'F'), 'invalid_gender',
         ifNull(is_fraud, '') NOT IN ('0', '1'), 'invalid_is_fraud',
-        isNull(parsed_dob) OR parsed_dob > today(), 'invalid_dob',
+        isNull(parsed_dob) OR parsed_dob >= toDate(parsed_datetime), 'invalid_dob',
         isNull(parsed_lat) OR parsed_lat < -90 OR parsed_lat > 90, 'invalid_latitude',
         isNull(parsed_long) OR parsed_long < -180 OR parsed_long > 180, 'invalid_longitude',
         isNull(parsed_merch_lat) OR parsed_merch_lat < -90 OR parsed_merch_lat > 90, 'invalid_merchant_latitude',
         isNull(parsed_merch_long) OR parsed_merch_long < -180 OR parsed_merch_long > 180, 'invalid_merchant_longitude',
-        isNull(parsed_city_pop) OR parsed_city_pop < 0, 'invalid_city_population',
+        isNull(parsed_city_pop) OR parsed_city_pop <= 0, 'invalid_city_population',
         isNull(parsed_unix_time) OR parsed_unix_time <= 0, 'invalid_unix_time',
         trimBoth(ifNull(merchant, '')) = '', 'missing_merchant',
+        trimBoth(ifNull(state, '')) = '', 'missing_state',
         trimBoth(ifNull(category, '')) = '', 'missing_category',
         'other_validation_error'
     ) AS error_reason
@@ -439,8 +437,7 @@ WHERE
     OR isNull(parsed_datetime)
     OR isNull(parsed_amt)
     OR parsed_amt <= 0
-    OR isNull(parsed_cc_num)
-    OR trimBoth(ifNull(cc_num, '')) = ''
+    OR NOT match(ifNull(cc_num, ''), '^[0-9]{1,19}$')
     OR trimBoth(ifNull(trans_num, '')) = ''
     OR upper(ifNull(gender, '')) NOT IN ('M', 'F')
     OR ifNull(is_fraud, '') NOT IN ('0', '1')
@@ -463,7 +460,8 @@ WHERE
     OR isNull(parsed_unix_time)
     OR parsed_unix_time <= 0
 	OR trimBoth(ifNull(merchant, '')) = ''
-    OR trimBoth(ifNull(category, '')) = '';
+    OR trimBoth(ifNull(category, '')) = ''
+	OR trimBoth(ifNull(state, '')) = '';
 
 -- Основной слой очищенных и типизированных данных
 DROP TABLE IF EXISTS storage.credit_card_transaction_clean;
@@ -473,7 +471,7 @@ CREATE TABLE storage.credit_card_transaction_clean
     trans_date_trans_time DateTime64(3, 'Europe/Moscow'),
     cc_num String,
     merchant Nullable(String),
-    category Nullable(String),
+    category LowCardinality(String),
     amt Decimal(18, 2),
     `first` Nullable(String),
     `last` Nullable(String),
